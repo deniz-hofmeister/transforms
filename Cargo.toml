@@ -35,7 +35,7 @@ libm = { version = "0.2.16", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"], optional = true }
 
 [dev-dependencies]
-approx = { version = "0.5.1", default-features = false }
+approx = { version = "0.7.0", default-features = false }
 proptest = "1.11.0"
 # `float_roundtrip`: the default parser can read a 17-digit decimal one ulp
 # off, and the serde tests assert `decode(encode(t)) == t` through JSON text.
