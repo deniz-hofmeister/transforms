@@ -1,14 +1,26 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Dependabot version updates: one grouped pull request per ecosystem per week.
+# Options reference:
+# https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 
 version: 2
 updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+    # Leave a Cargo.toml requirement alone while it already admits the new
+    # release: routine updates then touch Cargo.lock only and never narrow
+    # what a downstream crate may resolve. A semver-incompatible release still
+    # raises the requirement, in a pull request of its own. This is what
+    # Dependabot does for Cargo today, but GitHub's documentation names a
+    # different default; stating it keeps the behaviour from changing unseen.
+    versioning-strategy: "increase-if-necessary"
+    groups:
+      # Compatible updates only. Dependabot classifies 0.y -> 0.(y+1) as major
+      # for Cargo, so a breaking release never hides in the group.
+      cargo:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     ignore:
       # criterion 0.8+ declares rust-version 1.86, above the crate's MSRV of
       # 1.85 (see Cargo.toml). Do not bump past 0.7 while the MSRV stands.
@@ -18,3 +30,6 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns: ["*"]
