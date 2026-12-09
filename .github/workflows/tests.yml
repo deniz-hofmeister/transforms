@@ -22,6 +22,7 @@ jobs:
   # The gate script contributors run locally (AGENTS.md, "Definition of
   # done"), run verbatim, so the two cannot drift apart. It is nightly-only
   # by design; the jobs below add what it deliberately leaves to CI — the
+  # test suite on 32-bit ARM under QEMU, the
   # stable and MSRV toolchains, the ARM64 runner, the RISC-V target, and the
   # advisory-database audit and published-API compatibility checks.
   gate:
@@ -206,6 +207,39 @@ jobs:
         run: rustup target add ${{ matrix.target }}
       - name: Build for ${{ matrix.target }}
         run: cargo build --target ${{ matrix.target }}
+
+  # The whole test suite on a 32-bit target, under QEMU user-mode emulation.
+  # The bare-metal jobs only build; this one runs. ARMv6 with strict
+  # alignment and `f64` in compiler-builtins software float, which is how the
+  # promised Cortex-M targets compute it (the M0+ has no FPU, and the M4F and
+  # M33 FPUs are single-precision). musl links statically with rustc's own
+  # rust-lld, so QEMU is the only package installed. A property that fails
+  # here does not reproduce on a 64-bit host from the same seed: proptest
+  # draws `usize` ranges at pointer width.
+  arm32:
+    name: arm32 (${{ matrix.features || 'default' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        features: ["", "serde"]
+    env:
+      CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABI_LINKER: rust-lld
+      CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABI_RUNNER: qemu-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      - name: Install QEMU user-mode emulation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+      - name: Install target
+        run: rustup target add arm-unknown-linux-musleabi
+      - name: Run tests on arm-unknown-linux-musleabi
+        run: cargo test --target arm-unknown-linux-musleabi --features "${{ matrix.features }}"
 
   semver:
     name: semver

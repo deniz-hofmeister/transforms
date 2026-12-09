@@ -106,7 +106,10 @@ altitude. To place a proposed capability:
   controllers), `thumbv6m-none-eabi` (Cortex-M0+ — RP2040; soft float, no
   compare-and-swap atomics), and `thumbv8m.main-none-eabihf` (Cortex-M33 —
   RP2350, STM32 H5/U5); CI additionally builds
-  `riscv32imc-unknown-none-elf` (ESP32-C3/C6). The only feature-gated items
+  `riscv32imc-unknown-none-elf` (ESP32-C3/C6). Those targets are only built,
+  so CI also runs the whole test suite on `arm-unknown-linux-musleabi` under
+  QEMU: 32-bit, strict alignment, and `f64` in software, as on those boards.
+  The only feature-gated items
   are the serde impls. `sqrt`, `sin`, and `acos` go through `libm` — never
   `f64`'s std methods — so a computed value does not depend on the target's
   math library. Slerp is pinned bit for bit in the tests as a regression
@@ -427,7 +430,8 @@ including docs.rs settings; all examples; benchmark smoke tests; and ARM
 bare-metal builds with and without serde. Any compiler warning fails it. It
 prints `GATE PASSED` only after all checks finish. Never weaken or bypass it.
 
-CI runs the same script. Change the gate in the script, and keep its clippy
+CI runs the same script, and the test suite again on 32-bit ARM under QEMU.
+Change the gate in the script, and keep its clippy
 feature combinations aligned with CI. CI additionally checks stable clippy,
 native x86_64/ARM64 tests, Rust 1.85, RISC-V compilation, `cargo audit`, and
 published-API compatibility in both feature combinations. Stable clippy
