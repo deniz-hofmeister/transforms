@@ -429,12 +429,18 @@ prints `GATE PASSED` only after all checks finish. Never weaken or bypass it.
 
 CI runs the same script. Change the gate in the script, and keep its clippy
 feature combinations aligned with CI. CI additionally checks stable clippy,
-native x86_64/ARM64 tests, Rust 1.85, RISC-V compilation, `cargo audit`, and
+native x86_64/ARM64 tests, Rust 1.85, RISC-V compilation, and
 published-API compatibility in both feature combinations. Stable clippy
 is the arbiter when it differs from nightly — a lint can relax on nightly
 before stable follows (`float_cmp` against `f64::INFINITY` did), so a green
 local gate makes green CI likely, not guaranteed; reproduce with
 `rustup run stable cargo clippy` and the relevant feature flags.
+
+Checks whose result can change without a commit run in a separate workflow,
+`.github/workflows/scheduled.yml`: daily on master, and on pull requests that
+change `Cargo.toml`, `Cargo.lock` or the workflow itself. They are not
+required checks — a pull request fails only on what it changes — and a
+failing scheduled run opens an issue. `cargo audit` runs there.
 
 Update user-facing docs with the behavior they describe. Keep the README
 brief, link to rustdoc for API contracts, and update examples and the changelog
