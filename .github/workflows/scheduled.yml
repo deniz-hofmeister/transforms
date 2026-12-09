@@ -42,11 +42,40 @@ jobs:
       - name: Audit dependencies
         run: cargo audit
 
+  # tests/properties.rs on seeds the gate has never run. The gate pins one
+  # seed so that it is reproducible; new cases are explored here. The seeds
+  # derive from the run id, so re-running a failed run repeats them, and the
+  # loop stops at the first failure: the seed printed last is the failing
+  # one. Reproduce it with
+  #   TRANSFORMS_PROPTEST_SEED=<seed> cargo test --test properties
+  properties:
+    name: properties (fresh seeds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Optimized, with the test profile's debug assertions and overflow
+      # checks left on.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      - name: Build the property tests
+        run: cargo test --test properties --no-run
+      - name: Run the property tests on 100 fresh seeds
+        run: |
+          for i in $(seq 0 99); do
+            seed=$((GITHUB_RUN_ID * 1000 + i))
+            echo "TRANSFORMS_PROPTEST_SEED=$seed"
+            TRANSFORMS_PROPTEST_SEED=$seed cargo test --quiet --test properties
+          done
+
   # Nobody watches a scheduled run. A failing one opens an issue; while that
   # issue stays open, later failures add nothing.
   report:
     name: report
-    needs: [audit]
+    needs: [audit, properties]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:

@@ -399,7 +399,11 @@ this section is convention, enforced in review — follow it anyway.
   ordinary dynamic instant; static transforms carry `Stamp::Static`.
   Invariants ideally get a property test in `tests/properties.rs` alongside
   the example-based ones; the property tests run on one pinned seed, so
-  every gate run exercises the same cases.
+  every gate run exercises the same cases. The scheduled workflow reruns
+  them on fresh seeds through `TRANSFORMS_PROPTEST_SEED`, which only
+  `tests/properties.rs` reads: unset, it changes nothing, and a value that
+  does not parse fails the suite. A failure found on a fresh seed is fixed
+  with its minimal case pinned as an example-based test.
 - `tests/golden_vectors.rs` is the one place whose expected values do *not*
   come from this crate: they are literal digits computed with SciPy, and
   they are what would catch a convention flipped consistently — a
@@ -440,7 +444,8 @@ Checks whose result can change without a commit run in a separate workflow,
 `.github/workflows/scheduled.yml`: daily on master, and on pull requests that
 change `Cargo.toml`, `Cargo.lock` or the workflow itself. They are not
 required checks — a pull request fails only on what it changes — and a
-failing scheduled run opens an issue. `cargo audit` runs there.
+failing scheduled run opens an issue. `cargo audit` runs there, and so do
+the property tests on seeds the gate has never run.
 
 Update user-facing docs with the behavior they describe. Keep the README
 brief, link to rustdoc for API contracts, and update examples and the changelog
