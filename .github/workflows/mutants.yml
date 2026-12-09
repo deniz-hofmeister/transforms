@@ -1,0 +1,59 @@
+name: mutants
+
+# Mutation testing: which changes to the library's behaviour the test suite
+# would not notice. It is slow and says nothing about a single change, so it
+# runs on demand, and on pull requests that change this file or the list of
+# excluded mutants in .cargo/mutants.toml. A clean run has no missed mutant
+# and no timeout; the job summary lists any that there are.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/mutants.yml
+      - .cargo/mutants.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mutants:
+    name: mutants (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --locked --version 27.1.0
+      # The whole suite runs against every mutant. The fixed timeout is far
+      # above the suite's run time, so a loaded runner cannot turn a caught
+      # mutant into a timeout; only a mutant that makes a test hang reaches it.
+      - name: Run the test suite against every mutant
+        run: >
+          cargo mutants --features serde
+          --shard ${{ matrix.shard }}/4 --jobs 2 --timeout 120
+          --output "$RUNNER_TEMP"
+      - name: List missed mutants and timeouts
+        if: always()
+        run: |
+          for kind in missed timeout; do
+            {
+              echo "### $kind (shard ${{ matrix.shard }}/4)"
+              echo '```'
+              cat "$RUNNER_TEMP/mutants.out/$kind.txt" 2>/dev/null || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
