@@ -125,7 +125,8 @@ altitude. To place a proposed capability:
   the whole signed range and for every `Duration`. Clippy lints set at the
   crate root for non-test library code check the common sources of both:
   unwrapping, indexing and slicing, the panicking macros, and unchecked
-  integer arithmetic. They do not see a panic inside a called method.
+  integer arithmetic. They do not see a panic inside a called method, nor
+  an `assert!` in a function that does not return `Result`.
 
 ## Correctness invariants
 
