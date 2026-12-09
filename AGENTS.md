@@ -122,7 +122,11 @@ altitude. To place a proposed capability:
   documented panic. Time arithmetic is checked, always: instants are
   compared with `Ord`, differenced with `abs_diff` on ordered operands, and
   moved with `Timestamp::checked_add` / `checked_sub`, which are exact over
-  the whole signed range and for every `Duration`.
+  the whole signed range and for every `Duration`. Clippy lints set at the
+  crate root for non-test library code check the common sources of both:
+  unwrapping, indexing and slicing, the panicking macros, and unchecked
+  integer arithmetic. They do not see a panic inside a called method, nor
+  an `assert!` in a function that does not return `Result`.
 
 ## Correctness invariants
 
