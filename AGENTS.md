@@ -411,6 +411,13 @@ this section is convention, enforced in review — follow it anyway.
   backwards — which every self-referential assertion passes. Never
   regenerate those numbers from the crate's own arithmetic; re-derive them
   from outside, deliberately, or the layer stops existing.
+- Mutation testing (`.github/workflows/mutants.yml`, run on demand and on
+  pull requests that change it or `.cargo/mutants.toml`) checks that the
+  suite notices a changed comparison, operator or return value in
+  library code. A clean run has no missed mutant and no timeout.
+  `.cargo/mutants.toml` excludes the few mutants no test can kill, each with
+  its reason and anchored to its position; a new survivor calls for a test,
+  not for another exclusion.
 - Strings into `String` fields: `"a".into()`. Format strings use inline
   captures: `{x}` / `{x:?}`.
 

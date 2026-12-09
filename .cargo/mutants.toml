@@ -1,0 +1,22 @@
+# Configuration for cargo-mutants (.github/workflows/mutants.yml).
+#
+# The mutants below survive the test suite and are excluded so that a run is
+# clean and any new survivor stands out. Each is anchored to its position:
+# when the code moves, the mutant reappears as missed and its entry here must
+# be looked at again, instead of some other mutant being excluded silently.
+exclude_re = [
+    # Proven unable to change behaviour: on equality the mutant assigns the
+    # value that is already held.
+    '^src/registry/mod\.rs:858:68: replace < with <= in Registry::latest_common_time$',
+    # Proven unable to change behaviour: the two differ only where
+    # |norm - 1| is exactly the f64 1e-6. On [0.5, 2] the difference is a
+    # multiple of 2^-53, which 1e-6 is not, and elsewhere it is at least 0.5.
+    '^src/geometry/rotation/mod\.rs:219:31: replace > with >= in Rotation::from_wxyz$',
+    # Not proven, but no input is known to tell them apart. The postcondition
+    # of `into_rotation` rejects a quaternion that is still outside the band
+    # after scaling; none is known to exist (random searches over more than
+    # 1e8 quaternions reached at most half the band), so no test reaches this
+    # branch.
+    '^src/geometry/rotation/mod\.rs:106:39: replace > with >= in Quaternion::into_rotation$',
+    '^src/geometry/rotation/mod\.rs:106:39: replace > with == in Quaternion::into_rotation$',
+]
