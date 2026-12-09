@@ -445,7 +445,8 @@ Checks whose result can change without a commit run in a separate workflow,
 change `Cargo.toml`, `Cargo.lock` or the workflow itself. They are not
 required checks — a pull request fails only on what it changes — and a
 failing scheduled run opens an issue. `cargo audit` runs there, and so do
-the property tests on seeds the gate has never run.
+the property tests on seeds the gate has never run and the test suite with
+every direct dependency at the lowest version `Cargo.toml` allows.
 
 Update user-facing docs with the behavior they describe. Keep the README
 brief, link to rustdoc for API contracts, and update examples and the changelog

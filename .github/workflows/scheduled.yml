@@ -71,11 +71,37 @@ jobs:
             TRANSFORMS_PROPTEST_SEED=$seed cargo test --quiet --test properties
           done
 
+  # The lower bounds declared in Cargo.toml, which nothing else exercises:
+  # Cargo.lock holds the newest versions. Direct dependencies resolve to
+  # their minimum and transitive ones to the newest version compatible with
+  # rust-version, so a failure is a bound in this crate's own manifest. A
+  # yanked minimum is skipped by the resolver; the versions actually tested
+  # are printed.
+  minimal-versions:
+    name: minimal-versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      # The resolver flag is nightly-only; the tests run on stable.
+      - name: Install nightly for the resolver
+        run: rustup toolchain install nightly --profile minimal
+      - name: Resolve direct dependencies to their minimum versions
+        run: cargo +nightly update -Z direct-minimal-versions
+      - name: Show the versions under test
+        run: cargo tree --locked --edges normal,dev --depth 1 --all-features
+      - name: Run tests
+        run: cargo test --locked
+      - name: Run tests (serde)
+        run: cargo test --locked --features serde
+
   # Nobody watches a scheduled run. A failing one opens an issue; while that
   # issue stays open, later failures add nothing.
   report:
     name: report
-    needs: [audit, properties]
+    needs: [audit, properties, minimal-versions]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
