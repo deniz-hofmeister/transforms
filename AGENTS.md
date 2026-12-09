@@ -353,8 +353,7 @@ code in the same commit.
 
 ## Style
 
-The gate below machine-checks lints, formatting, docs, and the runtime
-dependency list; everything else in
+The gate below machine-checks lints, formatting, and docs; everything else in
 this section is convention, enforced in review — follow it anyway.
 
 - Edition 2024, `rust-version = "1.85"` — the edition floor, verified by a
