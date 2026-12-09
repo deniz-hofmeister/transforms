@@ -353,7 +353,8 @@ code in the same commit.
 
 ## Style
 
-The gate below machine-checks lints, formatting, and docs; everything else in
+The gate below machine-checks lints, formatting, docs, and the runtime
+dependency list; everything else in
 this section is convention, enforced in review — follow it anyway.
 
 - Edition 2024, `rust-version = "1.85"` — the edition floor, verified by a
@@ -421,8 +422,9 @@ rustup target add --toolchain nightly thumbv7em-none-eabihf thumbv6m-none-eabi t
 rustup run nightly tests/test_all.sh
 ```
 
-With a Nix or distro nightly on PATH, run the script directly. It checks builds,
-tests and clippy with and without `serde`; formatting; rustdoc
+With a Nix or distro nightly on PATH, run the script directly. It checks the
+runtime dependency list; builds, tests and clippy with and without `serde`;
+formatting; rustdoc
 including docs.rs settings; all examples; benchmark smoke tests; and ARM
 bare-metal builds with and without serde. Any compiler warning fails it. It
 prints `GATE PASSED` only after all checks finish. Never weaken or bypass it.

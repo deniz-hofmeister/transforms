@@ -22,6 +22,18 @@ rustc --version | grep -q nightly || {
 # this script, not the workflow, the place where that strictness is defined.
 export CARGO_BUILD_WARNINGS=deny
 
+# The runtime dependency list is fixed (AGENTS.md, "Non-negotiables"): a
+# direct dependency added or removed, on any target and under any feature,
+# stops the gate here. Dev-dependencies are not runtime dependencies. A
+# failing `cargo tree` leaves the list empty, which fails the comparison.
+deps=$(cargo tree --edges normal --depth 1 --all-features --target all \
+    --prefix none --format '{p}' | sed 1d | cut -d ' ' -f 1 | LC_ALL=C sort | tr '\n' ' ')
+[ "$deps" = "hashbrown libm serde thiserror " ] || {
+    echo "error: the runtime dependencies are: $deps" >&2
+    echo "  expected: hashbrown libm serde thiserror" >&2
+    exit 1
+}
+
 # The crate has one mode (`no_std` + `alloc`) and one optional feature, so
 # every step runs twice: without `serde` and with it. A lint or a failure
 # that only exists in the serde path has to stop the gate here.
