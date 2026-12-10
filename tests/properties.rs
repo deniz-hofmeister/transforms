@@ -20,10 +20,22 @@ use transforms::{
 const SEED: u64 = 0x7472_616E_7366_6F72;
 
 /// The configuration of one `proptest!` block: `cases` cases on [`SEED`].
+///
+/// The scheduled CI workflow explores beyond the pinned cases by setting
+/// `TRANSFORMS_PROPTEST_SEED`, a decimal `u64` that replaces [`SEED`]. Unset,
+/// the configuration is exactly the pinned one; a value that does not parse
+/// fails every property instead of falling back to it.
 fn config(cases: u32) -> ProptestConfig {
+    let seed = match std::env::var("TRANSFORMS_PROPTEST_SEED") {
+        Ok(seed) => seed
+            .parse()
+            .unwrap_or_else(|_| panic!("TRANSFORMS_PROPTEST_SEED={seed:?} is not a u64")),
+        Err(std::env::VarError::NotPresent) => SEED,
+        Err(error) => panic!("TRANSFORMS_PROPTEST_SEED: {error}"),
+    };
     ProptestConfig {
         cases,
-        rng_seed: RngSeed::Fixed(SEED),
+        rng_seed: RngSeed::Fixed(seed),
         ..ProptestConfig::default()
     }
 }

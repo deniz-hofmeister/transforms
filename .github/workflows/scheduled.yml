@@ -1,0 +1,120 @@
+name: scheduled
+
+# Checks whose result can change without a commit. None of them is a required
+# check: a pull request must fail only on what it changes. They run daily
+# against master, on demand, and on pull requests that change the dependency
+# set or this file.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - .github/workflows/scheduled.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Advisories are published independently of this repository's commits.
+  # Vulnerabilities fail the job; warnings (unmaintained, unsound, yanked)
+  # are printed and do not. cargo-audit reads Cargo.lock, so the
+  # dev-dependencies are audited too.
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit dependencies
+        run: cargo audit
+
+  # tests/properties.rs on seeds the gate has never run. The gate pins one
+  # seed so that it is reproducible; new cases are explored here. The seeds
+  # derive from the run id, so re-running a failed run repeats them, and the
+  # loop stops at the first failure: the seed printed last is the failing
+  # one. Reproduce it with
+  #   TRANSFORMS_PROPTEST_SEED=<seed> cargo test --test properties
+  properties:
+    name: properties (fresh seeds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Optimized, with the test profile's debug assertions and overflow
+      # checks left on.
+      CARGO_PROFILE_TEST_OPT_LEVEL: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      - name: Build the property tests
+        run: cargo test --test properties --no-run
+      - name: Run the property tests on 100 fresh seeds
+        run: |
+          for i in $(seq 0 99); do
+            seed=$((GITHUB_RUN_ID * 1000 + i))
+            echo "TRANSFORMS_PROPTEST_SEED=$seed"
+            TRANSFORMS_PROPTEST_SEED=$seed cargo test --quiet --test properties
+          done
+
+  # The lower bounds declared in Cargo.toml, which nothing else exercises:
+  # Cargo.lock holds the newest versions. Direct dependencies resolve to
+  # their minimum and transitive ones to the newest version compatible with
+  # rust-version, so a failure is a bound in this crate's own manifest. A
+  # yanked minimum is skipped by the resolver; the versions actually tested
+  # are printed.
+  minimal-versions:
+    name: minimal-versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+      # The resolver flag is nightly-only; the tests run on stable.
+      - name: Install nightly for the resolver
+        run: rustup toolchain install nightly --profile minimal
+      - name: Resolve direct dependencies to their minimum versions
+        run: cargo +nightly update -Z direct-minimal-versions
+      - name: Show the versions under test
+        run: cargo tree --locked --edges normal,dev --depth 1 --all-features
+      - name: Run tests
+        run: cargo test --locked
+      - name: Run tests (serde)
+        run: cargo test --locked --features serde
+
+  # Nobody watches a scheduled run. A failing one opens an issue; while that
+  # issue stays open, later failures add nothing.
+  report:
+    name: report
+    needs: [audit, properties, minimal-versions]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue unless one is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Scheduled checks failed"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq length)
+          if [ "$open" -eq 0 ]; then
+            gh issue create --title "$title" --body "A scheduled check failed on master; the run log says which: $RUN_URL"
+          fi
