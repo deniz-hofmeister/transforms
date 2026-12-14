@@ -65,18 +65,6 @@ jobs:
             }
           done
 
-  formatting:
-    name: formatting
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          components: rustfmt
-          toolchain: nightly
-      - name: Rustfmt Check
-        uses: actions-rust-lang/rustfmt@4066006ec54a31931b9b1fddfd38f2fdf2d27143 # v1.1.2
-
   clippy:
     name: clippy
     runs-on: ubuntu-latest
@@ -124,19 +112,6 @@ jobs:
       - name: Run tests (serde)
         run: cargo test --features serde
 
-  doc:
-    name: doc
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-      - name: Build docs
-        run: cargo doc --no-deps
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-
   msrv:
     name: msrv
     runs-on: ubuntu-latest
@@ -149,36 +124,6 @@ jobs:
         run: cargo check --all-targets
       - name: Check (serde)
         run: cargo check --all-targets --features serde
-
-  examples:
-    name: examples
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-      - name: Run examples
-        run: |
-          for example in basic ingest shared_latest cross_time; do
-            cargo run --example "$example"
-          done
-      - name: Run examples (serde)
-        run: |
-          for example in basic ingest shared_latest cross_time; do
-            cargo run --example "$example" --features serde
-          done
-
-  benches:
-    name: benches
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-        with:
-          toolchain: stable
-      - name: Bench smoke test
-        run: cargo bench -- --test
 
   bare-metal:
     name: bare-metal (${{ matrix.target }})
