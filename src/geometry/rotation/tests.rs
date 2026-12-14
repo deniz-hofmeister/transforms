@@ -983,7 +983,7 @@ fn slerp_between_near_parallel_rotations_is_a_normalized_lerp() {
     }
 }
 
-// The four tests below pin `slerp` bit for bit instead of comparing it
+// The five tests below pin `slerp` bit for bit instead of comparing it
 // within a tolerance. `sqrt`, `sin`, and `acos` are `libm`'s, so a platform
 // intrinsic put back into the math path moves the last bits (by two ulps in
 // `w` in the interior case below, on x86-64 glibc), and that is precisely
@@ -1084,6 +1084,26 @@ fn slerp_near_parallel_point_is_bit_pinned() {
     assert_eq!(
         bits(q1.slerp(q2, 0.25).unwrap()),
         [0x3FF0_0000_0000_0000, 0x3E25_798E_E230_8C3A, 0, 0]
+    );
+}
+
+#[test]
+fn slerp_at_the_switchover_is_bit_pinned() {
+    // The dot of the two operands is exactly 1 - EPSILON: the largest dot
+    // the trig branch handles, since the linear blend starts above it. The
+    // two branches differ here in the last bit of `w` (the linear blend
+    // gives 0x3FF0_0000_0000_0000), so this pins which one owns the
+    // boundary. The operand is inside the band and stored as written.
+    let q1 = Rotation::IDENTITY;
+    let q2 = Rotation::from_wxyz(1.0 - f64::EPSILON, 2e-8, 0.0, 0.0).unwrap();
+    assert_eq!(
+        bits(q2),
+        [0x3FEF_FFFF_FFFF_FFFE, 0x3E55_798E_E230_8C3A, 0, 0]
+    );
+
+    assert_eq!(
+        bits(q1.slerp(q2, 0.125).unwrap()),
+        [0x3FEF_FFFF_FFFF_FFFF, 0x3E25_798E_E230_8C3A, 0, 0]
     );
 }
 

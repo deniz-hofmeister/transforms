@@ -485,7 +485,19 @@ fn pin_rejections() -> Vec<(Scenario, BatchError)> {
 
 /// Batches rejected for a stamp, and batches with several rejected members.
 fn expiry_and_order_rejections() -> Vec<(Scenario, BatchError)> {
+    let mut drained = Scenario::new(
+        "a sample behind the member that restarts a drained frame",
+        WINDOW,
+        vec![sample("map", "base", 100 * SEC, 1.0)],
+        vec![
+            sample("map", "base", 50 * SEC, 2.0),
+            sample("map", "base", 30 * SEC, 3.0),
+        ],
+    );
+    drained.drained_through = Some(at(100 * SEC));
+
     vec![
+        (drained, rejection(1, expired("base", 30 * SEC, 50 * SEC))),
         (
             Scenario::new(
                 "a sample behind the stored window",
