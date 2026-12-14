@@ -100,7 +100,14 @@
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
-        clippy::indexing_slicing
+        clippy::indexing_slicing,
+        clippy::string_slice,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::panic_in_result_fn,
+        clippy::arithmetic_side_effects,
+        clippy::modulo_arithmetic
     )
 )]
 #![cfg_attr(test, allow(clippy::similar_names))]

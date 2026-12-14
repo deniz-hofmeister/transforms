@@ -118,10 +118,10 @@ impl Frames {
         &self,
         mut id: FrameId,
     ) -> (usize, FrameId) {
-        let mut depth = 0;
+        let mut depth: usize = 0;
         while let Some(edge) = self.edge(id) {
             id = edge.parent;
-            depth += 1;
+            depth = depth.saturating_add(1);
         }
         (depth, id)
     }
@@ -134,21 +134,19 @@ impl Frames {
         mut a: FrameId,
         mut b: FrameId,
     ) -> Option<FrameId> {
-        let (mut depth_a, root_a) = self.ascent(a);
-        let (mut depth_b, root_b) = self.ascent(b);
+        let (depth_a, root_a) = self.ascent(a);
+        let (depth_b, root_b) = self.ascent(b);
         if root_a != root_b {
             return None;
         }
         // Lift the deeper side level with the other, then both together.
         // A missing edge cannot be met below a shared root; if it ever
         // were, the walks stop where they stand instead of looping.
-        while depth_a > depth_b {
+        for _ in depth_b..depth_a {
             a = self.edge(a)?.parent;
-            depth_a -= 1;
         }
-        while depth_b > depth_a {
+        for _ in depth_a..depth_b {
             b = self.edge(b)?.parent;
-            depth_b -= 1;
         }
         while a != b {
             a = self.edge(a)?.parent;
@@ -199,8 +197,9 @@ impl Frames {
             *slot = Some(frame);
             id
         } else {
+            let id = self.slots.len();
             self.slots.push(Some(frame));
-            self.slots.len() - 1
+            id
         };
         self.index.insert(name.into(), id);
         id
@@ -238,7 +237,7 @@ impl Frames {
         let parent = self.intern(parent);
         let child = self.intern(child);
         if let Some(frame) = self.frame_mut(parent) {
-            frame.children += 1;
+            frame.children = frame.children.saturating_add(1);
         }
         if let Some(frame) = self.frame_mut(child) {
             frame.edge = Some(Edge { parent, history });
@@ -260,7 +259,7 @@ impl Frames {
     ) {
         let parent = self.intern(parent);
         if let Some(frame) = self.frame_mut(parent) {
-            frame.children += 1;
+            frame.children = frame.children.saturating_add(1);
         }
         let replaced = self
             .frame_mut(child)
