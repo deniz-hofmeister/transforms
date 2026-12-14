@@ -173,6 +173,9 @@ These builds establish compilation, not board latency or memory bounds.
 As built there, `f64` arithmetic is software floating point on all of them;
 it is hardware only on a Cortex-M7 with the double-precision FPU, built with
 `target-cpu=cortex-m7`.
+CI also runs the test suite on a 32-bit ARM Linux target under QEMU, where
+`f64` is software floating point too; that exercises 32-bit `usize` and
+soft-float arithmetic, not a board.
 Measure the intended allocator, board, and workload before setting a budget.
 `libm` supplies the square root and the trigonometry on every target; tests pin selected interpolation results
 on the test host, without guaranteeing cross-device replay.
