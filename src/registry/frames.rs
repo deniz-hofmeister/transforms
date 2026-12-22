@@ -100,13 +100,13 @@ impl Frames {
             .map(|edge| &mut edge.history)
     }
 
-    /// Every stored history, in no particular order.
-    pub(super) fn histories_mut(&mut self) -> impl Iterator<Item = &mut History> {
-        self.slots
-            .iter_mut()
-            .flatten()
-            .filter_map(|frame| frame.edge.as_mut())
-            .map(|edge| &mut edge.history)
+    /// Every stored history with the name of its child frame, in no
+    /// particular order.
+    pub(super) fn histories_mut(&mut self) -> impl Iterator<Item = (&str, &mut History)> {
+        self.slots.iter_mut().flatten().filter_map(|frame| {
+            let edge = frame.edge.as_mut()?;
+            Some((&*frame.name, &mut edge.history))
+        })
     }
 
     /// How many edges lie between `id` and its tree's root, and that root.

@@ -8,7 +8,7 @@ use proptest::{
     prelude::*,
     test_runner::{RngSeed, TestCaseError},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use transforms::{
     BatchError, InsertError, LookupError, Registry, Rotation, Stamp, Timestamp, Transform,
     TransformError, Vector3,
@@ -1919,6 +1919,162 @@ proptest! {
                     prop_assert!(chain.iter().any(|(_, coverage)| !coverage.serves(nanos)));
                 }
             }
+        }
+    }
+}
+
+// ---- gap limits ----
+
+/// Instants the gap property samples and queries: `0..GRID`.
+const GRID: i64 = 24;
+
+/// One edge of the gap property: where it hangs (see [`TreeEdge`]), its
+/// sampled instants (none makes it static), and the limit of its frame.
+type LimitedEdge = (usize, BTreeSet<i64>, Option<u64>);
+
+fn limited_edges() -> impl Strategy<Value = Vec<LimitedEdge>> {
+    let pick = prop_oneof![Just(0_usize), 0_usize..100];
+    let samples = prop::collection::btree_set(0..GRID, 0..8);
+    let limit = prop::option::of(0_u64..8);
+    prop::collection::vec((pick, samples, limit), 1..5)
+}
+
+/// Whether an edge serves `at`: it is static, holds that instant, or holds
+/// a neighbour on each side that are no further apart than its frame's
+/// limit, else the registry's.
+fn limited_edge_serves(
+    (_, samples, own): &LimitedEdge,
+    default: Option<u64>,
+    at: i64,
+) -> bool {
+    let limit = own.or(default);
+    let before = samples.iter().rfind(|&&stored| stored < at);
+    let after = samples.iter().find(|&&stored| stored > at);
+    samples.is_empty()
+        || samples.contains(&at)
+        || matches!(
+            (before, after),
+            (Some(b), Some(a)) if limit.is_none_or(|limit| a - b <= i64::try_from(limit).unwrap())
+        )
+}
+
+proptest! {
+    #![proptest_config(config(512))]
+
+    #[test]
+    fn a_gap_limit_refuses_exactly_the_instants_inside_longer_gaps(
+        edges in limited_edges(),
+        default in prop::option::of(0_u64..8),
+        // Whether the limits are set after the samples are stored, and the
+        // registry's after those of the frames. Neither may matter.
+        late in any::<bool>(),
+        default_last in any::<bool>(),
+        picks in (0_usize..100, 0_usize..100),
+    ) {
+        let limited = |mut registry: Registry| {
+            let set_default = |registry: Registry| match default {
+                Some(limit) => registry.with_max_gap(Duration::from_nanos(limit)),
+                None => registry,
+            };
+            if !default_last {
+                registry = set_default(registry);
+            }
+            for (i, (_, _, own)) in edges.iter().enumerate() {
+                if let Some(own) = own {
+                    registry = registry.with_max_gap_for(&frame(i + 1), Duration::from_nanos(*own));
+                }
+            }
+            if default_last {
+                registry = set_default(registry);
+            }
+            registry
+        };
+        let mut registry = Registry::unbounded();
+        if !late {
+            registry = limited(registry);
+        }
+        let mut parents = Vec::new();
+        for (i, (pick, samples, _)) in edges.iter().enumerate() {
+            let parent = i - pick % (i + 1);
+            parents.push(parent);
+            let (parent, child) = (frame(parent), frame(i + 1));
+            let insert = |registry: &mut Registry, stamp| {
+                let unit = Vector3::new(1.0, 0.0, 0.0);
+                registry.insert(&edge(&parent, &child, unit, Rotation::IDENTITY, stamp)).unwrap();
+            };
+            if samples.is_empty() {
+                insert(&mut registry, Stamp::Static);
+            }
+            for &nanos in samples {
+                insert(&mut registry, at(nanos));
+            }
+        }
+        if late {
+            registry = limited(registry);
+        }
+
+        // The edges between the two frames, in diagnosis order.
+        let (a, b) = (picks.0 % (edges.len() + 1), picks.1 % (edges.len() + 1));
+        let path = |mut from: usize| {
+            let mut path = Vec::new();
+            while from != 0 {
+                path.push(from);
+                from = parents[from - 1];
+            }
+            path
+        };
+        let (up, down) = (path(a), path(b));
+        let chain: Vec<usize> = up
+            .iter()
+            .filter(|f| !down.contains(f))
+            .chain(down.iter().filter(|f| !up.contains(f)))
+            .copied()
+            .collect();
+        let (target, source) = (frame(a), frame(b));
+
+        let mut newest = None;
+        for nanos in 0..GRID {
+            let refusing = chain.iter().find(|&&f| !limited_edge_serves(&edges[f - 1], default, nanos));
+            let result = registry.lookup(&target, &source, Timestamp::from_nanos(nanos));
+            let Some(&refusing) = refusing else {
+                prop_assert!(result.is_ok(), "at {nanos}: {result:?}");
+                newest = Some(nanos);
+                continue;
+            };
+            let (_, samples, own) = &edges[refusing - 1];
+            let name = frame(refusing);
+            match result {
+                Err(LookupError::OutOfRange { frame, .. }) => {
+                    prop_assert_eq!(frame, name);
+                    let range = samples.first().unwrap()..=samples.last().unwrap();
+                    prop_assert!(!range.contains(&&nanos));
+                }
+                Err(LookupError::GapExceeded { frame, requested, before, after, max_gap, .. }) => {
+                    prop_assert_eq!(frame, name);
+                    prop_assert_eq!(requested.as_nanos(), nanos);
+                    prop_assert_eq!(Some(before.as_nanos()), samples.range(..nanos).next_back().copied());
+                    prop_assert_eq!(Some(after.as_nanos()), samples.range(nanos..).next().copied());
+                    prop_assert_eq!(Some(max_gap), own.or(default).map(Duration::from_nanos));
+                }
+                other => prop_assert!(false, "at {nanos}: {other:?}"),
+            }
+        }
+
+        // The newest common instant is the newest one a lookup served.
+        match registry.latest_common_time(&target, &source) {
+            Ok(Stamp::Static) => {
+                prop_assert!(chain.iter().all(|&f| edges[f - 1].1.is_empty()));
+            }
+            Ok(Stamp::At(answer)) => prop_assert_eq!(Some(answer.as_nanos()), newest),
+            Err(LookupError::NoCommonTime { frame: named, earliest, latest, latest_possible, .. }) => {
+                prop_assert_eq!(newest, None);
+                prop_assert!(earliest > latest_possible);
+                let samples = chain.iter().find(|&&f| frame(f) == named).map(|&f| &edges[f - 1].1);
+                let samples = samples.expect("the named edge is on the chain");
+                prop_assert_eq!(Some(earliest.as_nanos()), samples.first().copied());
+                prop_assert_eq!(Some(latest.as_nanos()), samples.last().copied());
+            }
+            Err(other) => prop_assert!(false, "{other:?}"),
         }
     }
 }

@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `Registry::with_max_gap(Duration)`: an opt-in limit on how far apart two
+  neighbouring samples of a dynamic frame may be for a lookup to interpolate
+  between them. `Registry::with_max_gap_for(child, Duration)` sets another
+  limit for one child frame, which wins over the registry's. Both take and
+  return the registry, to follow its constructor. There is no built-in
+  limit: without either call every gap is interpolated, as before.
+- `LookupError::GapExceeded { frame, requested, before, after, max_gap }`:
+  the error of `lookup` and `lookup_across` for an instant inside a longer
+  gap. Stored instants are always served.
+
+### Changed
+
+- `Registry::latest_common_time` steps back past gaps longer than the limit,
+  to the newest instant every edge serves. Without limits its answer is
+  unchanged.
+- The `Display` text of `LookupError::NoCommonTime` is reworded to cover that
+  case.
+
 ## [3.0.0] - 2026-11-19
 
 3.0 is a breaking redesign of the API, the errors, the time type and the

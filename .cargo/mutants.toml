@@ -7,7 +7,7 @@
 exclude_re = [
     # Proven unable to change behaviour: on equality the mutant assigns the
     # value that is already held.
-    '^src/registry/mod\.rs:858:68: replace < with <= in Registry::latest_common_time$',
+    '^src/registry/mod\.rs:993:60: replace < with <= in Registry::latest_common_time$',
     # Proven unable to change behaviour: the two differ only where
     # |norm - 1| is exactly the f64 1e-6. On [0.5, 2] the difference is a
     # multiple of 2^-53, which 1e-6 is not, and elsewhere it is at least 0.5.

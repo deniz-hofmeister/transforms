@@ -5,6 +5,7 @@ use crate::{
     time::{Stamp, Timestamp},
 };
 use alloc::string::String;
+use core::time::Duration;
 use thiserror::Error;
 
 /// Why a transform was not stored.
@@ -165,10 +166,11 @@ pub struct BatchError {
 /// Returned by [`Registry::lookup`](crate::Registry::lookup),
 /// [`Registry::lookup_across`](crate::Registry::lookup_across) and
 /// [`Registry::latest_common_time`](crate::Registry::latest_common_time).
-/// Causes are diagnosed in the order of the variants up to
-/// [`OutOfRange`](Self::OutOfRange): an unknown name, then disconnected
-/// frames, then missing coverage, and only then a numerical failure. Each
-/// method documents the subset it can return.
+/// An unknown name is diagnosed first, then disconnected frames, then
+/// missing coverage ([`NoData`](Self::NoData),
+/// [`OutOfRange`](Self::OutOfRange), [`GapExceeded`](Self::GapExceeded)),
+/// and only then a numerical failure. Each method documents the subset it
+/// can return.
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum LookupError {
@@ -219,11 +221,35 @@ pub enum LookupError {
         /// The edge's newest sample.
         latest: Timestamp,
     },
+    /// The requested instant lies between two neighbouring samples of an
+    /// edge on the connecting chain, and they are further apart than the
+    /// limit that applies to its frame. Both samples themselves can be
+    /// looked up.
+    ///
+    /// Reported only by a registry given a limit with
+    /// [`Registry::with_max_gap`](crate::Registry::with_max_gap) or
+    /// [`Registry::with_max_gap_for`](crate::Registry::with_max_gap_for).
+    #[error(
+        "frame {frame} has samples at {before} and {after} around {requested}, further apart than its limit of {max_gap:?}"
+    )]
+    #[non_exhaustive]
+    GapExceeded {
+        /// The child frame of the edge.
+        frame: String,
+        /// The instant the lookup asked for.
+        requested: Timestamp,
+        /// The edge's newest sample before that instant.
+        before: Timestamp,
+        /// The edge's oldest sample after that instant.
+        after: Timestamp,
+        /// The limit that applies to the frame.
+        max_gap: Duration,
+    },
     /// [`Registry::latest_common_time`](crate::Registry::latest_common_time)
     /// only: every edge on the chain holds samples, and no instant is
-    /// covered by all of them.
+    /// served by all of them.
     #[error(
-        "frame {frame} covers {earliest} to {latest} and the rest of the chain ends at {latest_possible}"
+        "frame {frame} covers {earliest} to {latest} and the chain has no common instant after {latest_possible}"
     )]
     #[non_exhaustive]
     NoCommonTime {
@@ -233,8 +259,9 @@ pub enum LookupError {
         earliest: Timestamp,
         /// That edge's newest sample.
         latest: Timestamp,
-        /// The oldest of the newest samples of the chain's dynamic edges:
-        /// no later instant can be common.
+        /// No instant later than this one can be common. It is the oldest
+        /// of the newest samples of the chain's dynamic edges, or an
+        /// earlier sample if gap limits rule that one out.
         latest_possible: Timestamp,
     },
     /// Combining the chain overflowed a translation.

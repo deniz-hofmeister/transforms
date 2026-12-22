@@ -17,11 +17,17 @@ pub(super) enum History {
     /// One isometry, valid for all time. It sits outside the time path: a
     /// lookup reads it without consulting the requested instant.
     Static(Isometry),
-    /// Samples keyed by their instant. The newest stored instant is the
-    /// map's last key and is never remembered beside the map, so a drained
-    /// history has no newest instant left to expire a restarted stream
-    /// against.
-    Dynamic(BTreeMap<Timestamp, Isometry>),
+    /// Samples of a moving pose.
+    Dynamic {
+        /// The samples, keyed by their instant. The newest stored instant
+        /// is the map's last key and is never remembered beside the map, so
+        /// a drained history has no newest instant left to expire a
+        /// restarted stream against.
+        samples: BTreeMap<Timestamp, Isometry>,
+        /// The longest gap between two neighbouring samples that is
+        /// interpolated across; `None` for no limit.
+        max_gap: Option<Duration>,
+    },
 }
 
 /// Why an edge cannot serve an instant, as far as its coverage decides.
@@ -36,6 +42,33 @@ pub(super) enum Gap {
         /// The newest stored instant.
         latest: Timestamp,
     },
+    /// The instant lies between two neighbouring samples that are further
+    /// apart than the edge's limit.
+    Exceeded {
+        /// The newest stored instant before it.
+        before: Timestamp,
+        /// The oldest stored instant after it.
+        after: Timestamp,
+        /// The limit.
+        max_gap: Duration,
+    },
+}
+
+impl Gap {
+    /// The gap between two neighbouring samples, if it is longer than
+    /// `max_gap`. A gap of exactly `max_gap` is not.
+    #[inline]
+    fn exceeding(
+        max_gap: Duration,
+        before: Timestamp,
+        after: Timestamp,
+    ) -> Option<Self> {
+        (after.checked_duration_since(before)? > max_gap).then_some(Self::Exceeded {
+            before,
+            after,
+            max_gap,
+        })
+    }
 }
 
 /// Why sampling an edge failed.
@@ -49,13 +82,18 @@ pub(super) enum SampleError {
 
 impl History {
     /// A history holding its first transform, of the kind `stamp` declares.
+    /// A static one has no samples to be apart and drops `max_gap`.
     pub(super) fn seeded(
         isometry: Isometry,
         stamp: Stamp,
+        max_gap: Option<Duration>,
     ) -> Self {
         match stamp {
             Stamp::Static => Self::Static(isometry),
-            Stamp::At(at) => Self::Dynamic(BTreeMap::from([(at, isometry)])),
+            Stamp::At(at) => Self::Dynamic {
+                samples: BTreeMap::from([(at, isometry)]),
+                max_gap,
+            },
         }
     }
 
@@ -64,10 +102,31 @@ impl History {
         matches!(self, Self::Static(_))
     }
 
+    /// The longest gap this edge is interpolated across; `None` for no
+    /// limit and for a static edge.
+    pub(super) fn max_gap(&self) -> Option<Duration> {
+        match self {
+            Self::Static(_) => None,
+            Self::Dynamic { max_gap, .. } => *max_gap,
+        }
+    }
+
+    /// Sets the longest gap this edge is interpolated across, for the
+    /// samples it holds and those to come. A static edge has no samples to
+    /// be apart and is left alone.
+    pub(super) fn set_max_gap(
+        &mut self,
+        limit: Option<Duration>,
+    ) {
+        if let Self::Dynamic { max_gap, .. } = self {
+            *max_gap = limit;
+        }
+    }
+
     /// The oldest and newest stored instants of a dynamic history that
     /// holds samples; `None` for an empty one and for a static edge.
     pub(super) fn range(&self) -> Option<(Timestamp, Timestamp)> {
-        let Self::Dynamic(samples) = self else {
+        let Self::Dynamic { samples, .. } = self else {
             return None;
         };
         let (&earliest, _) = samples.first_key_value()?;
@@ -97,7 +156,7 @@ impl History {
                 *pose = isometry;
                 true
             }
-            (Self::Dynamic(samples), Stamp::At(at)) => {
+            (Self::Dynamic { samples, .. }, Stamp::At(at)) => {
                 samples.insert(at, isometry);
                 let cutoff = max_age
                     .zip(samples.last_key_value())
@@ -124,7 +183,7 @@ impl History {
         &mut self,
         cutoff: Timestamp,
     ) {
-        let Self::Dynamic(samples) = self else {
+        let Self::Dynamic { samples, .. } = self else {
             return;
         };
         // The first instant that survives. Past the latest representable
@@ -141,18 +200,25 @@ impl History {
         &self,
         at: Timestamp,
     ) -> Option<Gap> {
-        if self.is_static() {
+        let Self::Dynamic { samples, max_gap } = self else {
+            return None;
+        };
+        let Some((earliest, latest)) = self.range() else {
+            return Some(Gap::Empty);
+        };
+        if at < earliest || at > latest {
+            return Some(Gap::Outside { earliest, latest });
+        }
+        // A history is a sorted map, so an instant inside its range is
+        // stored or has a stored neighbour on each side: only a limit on
+        // their distance can still refuse it.
+        let max_gap = (*max_gap)?;
+        if samples.contains_key(&at) {
             return None;
         }
-        // A history is a sorted map, so an instant inside its range has a
-        // stored neighbour on each side: outside the range is the only way
-        // a non-empty history fails to serve an instant.
-        match self.range() {
-            Some((earliest, latest)) => {
-                (at < earliest || at > latest).then_some(Gap::Outside { earliest, latest })
-            }
-            None => Some(Gap::Empty),
-        }
+        let (&before, _) = samples.range(..at).next_back()?;
+        let (&after, _) = samples.range(at..).next()?;
+        Gap::exceeding(max_gap, before, after)
     }
 
     /// The edge's geometry at `at`: the static pose, a stored sample bit
@@ -168,9 +234,9 @@ impl History {
         &self,
         at: Timestamp,
     ) -> Result<Isometry, SampleError> {
-        let samples = match self {
+        let (samples, max_gap) = match self {
             Self::Static(pose) => return Ok(*pose),
-            Self::Dynamic(samples) => samples,
+            Self::Dynamic { samples, max_gap } => (samples, *max_gap),
         };
 
         let before = samples.range(..=at).next_back();
@@ -183,9 +249,14 @@ impl History {
         let after = samples.range(at..).next();
 
         match (before, after) {
-            (Some((&from, start)), Some((&to, end))) => start
-                .interpolate(*end, at.ratio_between(from, to))
-                .map_err(SampleError::Numeric),
+            (Some((&from, start)), Some((&to, end))) => {
+                if let Some(gap) = max_gap.and_then(|limit| Gap::exceeding(limit, from, to)) {
+                    return Err(SampleError::Gap(gap));
+                }
+                start
+                    .interpolate(*end, at.ratio_between(from, to))
+                    .map_err(SampleError::Numeric)
+            }
             _ => Err(SampleError::Gap(match self.range() {
                 Some((earliest, latest)) => Gap::Outside { earliest, latest },
                 None => Gap::Empty,
@@ -204,10 +275,11 @@ impl fmt::Debug for History {
     ) -> fmt::Result {
         match self {
             Self::Static(pose) => f.debug_tuple("Static").field(pose).finish(),
-            Self::Dynamic(samples) => f
+            Self::Dynamic { samples, max_gap } => f
                 .debug_struct("Dynamic")
                 .field("samples", &samples.len())
                 .field("covered", &self.range())
+                .field("max_gap", max_gap)
                 .finish(),
         }
     }

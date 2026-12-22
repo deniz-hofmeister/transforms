@@ -261,8 +261,11 @@ fn run(fallback: Fallback) {
     };
 
     // Every dynamic frame keeps the five seconds behind its newest sample.
+    // `base` and `wheel` are published about once a second, so two seconds
+    // without a sample is a dropout, not something to interpolate across.
     let mut bridge = Bridge {
-        registry: Registry::with_max_age(Duration::from_secs(5)),
+        registry: Registry::with_max_age(Duration::from_secs(5))
+            .with_max_gap(Duration::from_secs(2)),
         fallback,
     };
 
@@ -463,6 +466,27 @@ fn run(fallback: Fallback) {
             );
         }
         other => panic!("expected OutOfRange, got {other:?}"),
+    }
+
+    // `base` falls silent from 15 s to 18.5 s, longer than the limit. Its
+    // pose in between is not known, and the lookup says so.
+    expect(
+        &mut bridge,
+        &[dynamic(18, 500_000_000, "odom", "base", 18.5)],
+        &[Stored],
+    );
+    match bridge.registry.lookup("odom", "lidar", seconds(17)) {
+        Err(LookupError::GapExceeded {
+            frame,
+            before,
+            after,
+            ..
+        }) => {
+            assert_eq!(frame, "base");
+            assert_eq!(before, seconds(15));
+            assert_eq!(Some(after), from_ros(18, 500_000_000));
+        }
+        other => panic!("expected GapExceeded, got {other:?}"),
     }
 
     println!(

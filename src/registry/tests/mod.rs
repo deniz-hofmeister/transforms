@@ -3,6 +3,7 @@
 mod across;
 mod batch;
 mod debug;
+mod gap;
 mod history;
 mod insert;
 mod latest;

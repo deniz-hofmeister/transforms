@@ -71,9 +71,10 @@ altitude. To place a proposed capability:
   Resolution is topology-first: index walks find where two frames' chains
   meet, and only the edges between are sampled.
 - `History` — crate-private, one per edge: `Static(Isometry)`, one pose
-  outside the time path, or `Dynamic(BTreeMap<Timestamp, Isometry>)`. The
-  kind is structural and fixed by the edge's first transform; the newest
-  stamp is the map's last key, never remembered beside it.
+  outside the time path, or `Dynamic`, a `BTreeMap<Timestamp, Isometry>`
+  and the gap limit that applies to the frame. The kind is structural and
+  fixed by the edge's first transform; the newest stamp is the map's last
+  key, never remembered beside it.
 - `geometry` — `Vector3` (plain numbers), `Rotation` (a unit quaternion by
   construction), `Transform` (translation + rotation + stamp +
   target/source frames, always valid) and `CrossTimeTransform` (the result
@@ -253,13 +254,14 @@ would produce) a silent wrong answer:
   before any leg is formed), then disconnected topology (`Disconnected`,
   naming the pair that is actually disconnected — in a cross-time lookup an
   endpoint and the fixed frame), then coverage, then numerical failure.
-  Coverage is `NoData` for an edge holding nothing and `OutOfRange` —
+  Coverage is `NoData` for an edge holding nothing, `OutOfRange` —
   carrying the frame, the requested instant and the covered range — for an
-  edge holding samples elsewhere; they are two variants so that a caller
-  cannot read the first as a timing problem. A coverage error names an edge
-  the connecting chain crosses, the lowest failing one on the target's side,
-  else on the source's: edges above the meeting point are never sampled and
-  never reported. A numerical failure must not end diagnosis before all
+  edge holding samples elsewhere, and `GapExceeded` for an instant between
+  two samples further apart than the frame's limit; the first two are
+  separate variants so that a caller cannot read the first as a timing
+  problem. A coverage error names an edge the connecting chain crosses, the
+  lowest failing one on the target's side, else on the source's: edges above
+  the meeting point are never sampled and never reported. A numerical failure must not end diagnosis before all
   required coverage is checked — the cold `diagnose` path re-reads the
   whole chain for coverage first. Results always carry
   `Stamp::At(requested)` (also over static chains), and a *known* frame
@@ -277,11 +279,14 @@ would produce) a silent wrong answer:
   `Disconnected`, returns `Static` when the connecting chain has no dynamic
   edge (a known frame relative to itself included), reports `NoData` for a
   dynamic edge holding nothing, and refuses with `NoCommonTime` — naming an
-  edge whose coverage starts after `latest_possible`, the minimum newest
-  stamp of the chain's dynamic edges. It must never return an instant some
-  edge cannot serve — min of the dynamic edges' newest samples, guarded by
-  max of their starts, over only the edges the connecting chain crosses. It
-  evaluates no geometry and never returns `OutOfRange`, `NonFinite` or
+  edge whose coverage starts after `latest_possible`, the instant no common
+  one can be later than. It must never return an instant some edge cannot
+  serve — min of the dynamic edges' newest samples, guarded by max of their
+  starts, over only the edges the connecting chain crosses — nor an older
+  one than the newest that all of them serve. Where that minimum lies in a
+  gap over a limit, it steps back to the sample before the gap and asks
+  every limited edge again, until none refuses. It evaluates no geometry and
+  never returns `OutOfRange`, `GapExceeded`, `NonFinite` or
   `NonUnitRotation`; the lookups never return `NoCommonTime`.
 - Errors are grouped by operation family: `TransformError` (building,
   composing, inverting), `InsertError` with `BatchError` (changing a
@@ -300,6 +305,19 @@ would produce) a silent wrong answer:
   differences (`Timestamp::ratio_between`), never from seconds, and a
   request at a stored instant returns the stored isometry without
   interpolating.
+- The gap a lookup interpolates across is unlimited unless the caller limits
+  it: `Registry::with_max_gap` for every dynamic frame,
+  `Registry::with_max_gap_for` for one child frame, whose own limit wins in
+  either order. There is no built-in number and must not be one: a tolerable
+  gap depends on a frame's rate and motion, so any number would refuse valid
+  lookups for one user and give another false confidence. A gap of exactly
+  the limit is interpolated, a stored instant is always served, and a limit
+  never affects an insert. Limits are configuration, not data: they are kept
+  by name in the registry, make no name known, and hold through draining,
+  `reparent` and `remove_frame`. The copy on each edge exists so that a
+  lookup hashes no name; every path that makes an edge must pass
+  `MaxGaps::of` its child, and a limit set late is copied onto the stored
+  edges.
 - Buffer expiry is data-driven and has one boundary: the frame's newest
   stored stamp − `max_age`, computed exactly by `Timestamp::checked_sub`
   (only under `Registry::with_max_age`). On insert, stored samples older
