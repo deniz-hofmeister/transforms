@@ -20,7 +20,7 @@ fn robot(stamps: impl IntoIterator<Item = i64>) -> Registry {
 fn empty_registry_prints_no_frames() {
     assert_eq!(
         format!("{:?}", Registry::unbounded()),
-        "Registry { frames: {}, max_age: None }"
+        "Registry { frames: {}, max_age: None, max_gaps: MaxGaps { default: None, by_child: {} } }"
     );
 }
 
@@ -49,12 +49,31 @@ fn output_summarizes_a_dynamic_history_as_its_count_and_covered_range() {
 
     assert!(
         output.contains(
-            r#""base": ("map", Dynamic { samples: 3, covered: Some((Timestamp(100), Timestamp(200))) })"#
+            r#""base": ("map", Dynamic { samples: 3, covered: Some((Timestamp(100), Timestamp(200))), max_gap: None })"#
         ),
         "{output}"
     );
     // The sample between the ends of the range is not printed.
     assert!(!output.contains("150"), "{output}");
+}
+
+#[test]
+fn output_shows_the_configured_gap_limits_and_the_one_a_frame_has() {
+    // `bsae` is a misspelling, which nothing else can bring to light.
+    let registry = robot([100, 200])
+        .with_max_gap(Duration::from_millis(50))
+        .with_max_gap_for("bsae", Duration::from_millis(20));
+
+    let output = format!("{registry:?}");
+
+    assert!(
+        output.contains(r#"MaxGaps { default: Some(50ms), by_child: {"bsae": 20ms} }"#),
+        "{output}"
+    );
+    assert!(
+        output.contains("Timestamp(200))), max_gap: Some(50ms) })"),
+        "{output}"
+    );
 }
 
 #[test]
@@ -65,7 +84,7 @@ fn output_shows_a_drained_history_as_empty() {
     let output = format!("{registry:?}");
 
     assert!(
-        output.contains(r#""base": ("map", Dynamic { samples: 0, covered: None })"#),
+        output.contains(r#""base": ("map", Dynamic { samples: 0, covered: None, max_gap: None })"#),
         "{output}"
     );
     assert!(output.contains(r#""lidar": ("base", Static("#), "{output}");
@@ -121,6 +140,6 @@ fn output_drops_a_frame_that_is_no_longer_known() {
 
     assert_eq!(
         format!("{registry:?}"),
-        "Registry { frames: {}, max_age: Some(10s) }"
+        "Registry { frames: {}, max_age: Some(10s), max_gaps: MaxGaps { default: None, by_child: {} } }"
     );
 }

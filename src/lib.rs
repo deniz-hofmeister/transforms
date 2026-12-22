@@ -15,9 +15,11 @@
 //! samples older than it, while [`Registry::unbounded`] retains every
 //! sample until it is removed. [`Registry::insert_all`] stores a batch all
 //! or nothing, and [`Registry::reparent`] moves a frame under a new parent,
-//! dropping that frame's stored history. [`Registry::latest_common_time`]
-//! answers "what is the newest instant I can look up?" between two frames,
-//! and [`Registry::lookup_across`] relates two frames at two instants.
+//! dropping that frame's stored history. Lookups interpolate across a gap of
+//! any length unless [`Registry::with_max_gap`] sets a limit.
+//! [`Registry::latest_common_time`] answers "what is the newest instant I
+//! can look up?" between two frames, and [`Registry::lookup_across`] relates
+//! two frames at two instants.
 //!
 //! Every [`Rotation`] is a unit quaternion and every [`Transform`] is
 //! finite, whether it was built, decoded, composed, inverted or looked up:

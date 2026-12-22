@@ -2149,11 +2149,19 @@ fn lookup_error_messages_are_exact() {
     );
     assert_message(
         &registry.latest_common_time("a", "c").unwrap_err(),
-        "frame c covers 5.000000000 to 6.000000000 and the rest of the chain ends at 2.000000000",
+        "frame c covers 5.000000000 to 6.000000000 and the chain has no common instant after 2.000000000",
     );
     assert_message(
         &registry.lookup("m", "o", ts(0)).unwrap_err(),
         "lookup produced a non-finite value",
+    );
+
+    registry = registry.with_max_gap(Duration::from_millis(500));
+    assert_message(
+        &registry
+            .lookup("a", "b", ts(SECOND + SECOND / 4))
+            .unwrap_err(),
+        "frame b has samples at 1.000000000 and 2.000000000 around 1.250000000, further apart than its limit of 500ms",
     );
 
     registry.remove_samples_through(Timestamp::MAX);

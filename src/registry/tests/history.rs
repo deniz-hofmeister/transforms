@@ -21,7 +21,7 @@ fn dynamic(samples: &[(i64, f64)]) -> History {
     let [(first_nanos, first_x), rest @ ..] = samples else {
         panic!("a dynamic history is seeded with a sample");
     };
-    let mut history = History::seeded(shifted(*first_x), Stamp::At(at(*first_nanos)));
+    let mut history = History::seeded(shifted(*first_x), Stamp::At(at(*first_nanos)), None);
     for (nanos, x) in rest {
         assert!(history.store(shifted(*x), Stamp::At(at(*nanos)), None));
     }
@@ -30,7 +30,7 @@ fn dynamic(samples: &[(i64, f64)]) -> History {
 
 /// The stored instants of a dynamic history, oldest first.
 fn stored_nanos(history: &History) -> Vec<i64> {
-    let History::Dynamic(samples) = history else {
+    let History::Dynamic { samples, .. } = history else {
         panic!("expected a dynamic history, found {history:?}");
     };
     samples.keys().map(|stamp| stamp.as_nanos()).collect()
@@ -52,7 +52,7 @@ fn outside(
 
 #[test]
 fn seeded_with_a_static_stamp_is_a_static_history() {
-    let history = History::seeded(shifted(1.0), Stamp::Static);
+    let history = History::seeded(shifted(1.0), Stamp::Static, None);
 
     assert!(history.is_static());
     assert!(matches!(history, History::Static(pose) if pose == shifted(1.0)));
@@ -61,7 +61,7 @@ fn seeded_with_a_static_stamp_is_a_static_history() {
 
 #[test]
 fn seeded_with_an_instant_is_a_dynamic_history_holding_that_sample() {
-    let history = History::seeded(shifted(1.0), Stamp::At(at(7)));
+    let history = History::seeded(shifted(1.0), Stamp::At(at(7)), None);
 
     assert!(!history.is_static());
     assert_eq!(stored_nanos(&history), [7]);
@@ -71,7 +71,7 @@ fn seeded_with_an_instant_is_a_dynamic_history_holding_that_sample() {
 
 #[test]
 fn zero_is_an_ordinary_dynamic_instant() {
-    let history = History::seeded(shifted(1.0), Stamp::At(at(0)));
+    let history = History::seeded(shifted(1.0), Stamp::At(at(0)), None);
 
     assert!(!history.is_static());
     assert_eq!(history.sample(at(0)), Ok(shifted(1.0)));
@@ -80,7 +80,7 @@ fn zero_is_an_ordinary_dynamic_instant() {
 
 #[test]
 fn static_store_replaces_the_pose() {
-    let mut history = History::seeded(shifted(1.0), Stamp::Static);
+    let mut history = History::seeded(shifted(1.0), Stamp::Static, None);
 
     assert!(history.store(shifted(2.0), Stamp::Static, None));
 
@@ -90,7 +90,7 @@ fn static_store_replaces_the_pose() {
 
 #[test]
 fn static_store_ignores_the_retention_window() {
-    let mut history = History::seeded(shifted(1.0), Stamp::Static);
+    let mut history = History::seeded(shifted(1.0), Stamp::Static, None);
 
     assert!(history.store(shifted(2.0), Stamp::Static, Some(Duration::ZERO)));
 
@@ -118,7 +118,7 @@ fn dynamic_store_at_a_stored_instant_replaces_that_sample() {
 
 #[test]
 fn store_of_the_other_kind_returns_false_and_stores_nothing() {
-    let mut fixed = History::seeded(shifted(1.0), Stamp::Static);
+    let mut fixed = History::seeded(shifted(1.0), Stamp::Static, None);
     assert!(!fixed.store(shifted(2.0), Stamp::At(at(5)), None));
     assert!(fixed.is_static());
     assert_eq!(fixed.sample(at(5)), Ok(shifted(1.0)));
@@ -133,7 +133,7 @@ fn store_of_the_other_kind_returns_false_and_stores_nothing() {
 #[test]
 fn store_under_max_age_evicts_samples_older_than_the_window() {
     let max_age = Some(Duration::from_secs(10));
-    let mut history = History::seeded(shifted(0.0), Stamp::At(at(20_000_000_000)));
+    let mut history = History::seeded(shifted(0.0), Stamp::At(at(20_000_000_000)), None);
     for nanos in [25_000_000_000, 31_000_000_000, 36_000_000_000] {
         assert!(history.store(shifted(1.0), Stamp::At(at(nanos)), max_age));
     }
@@ -144,7 +144,7 @@ fn store_under_max_age_evicts_samples_older_than_the_window() {
 #[test]
 fn eviction_keeps_a_sample_exactly_max_age_old() {
     let max_age = Some(Duration::from_secs(10));
-    let mut history = History::seeded(shifted(1.0), Stamp::At(at(100_000_000_000)));
+    let mut history = History::seeded(shifted(1.0), Stamp::At(at(100_000_000_000)), None);
 
     assert!(history.store(shifted(2.0), Stamp::At(at(110_000_000_000)), max_age));
 
@@ -155,7 +155,7 @@ fn eviction_keeps_a_sample_exactly_max_age_old() {
 #[test]
 fn eviction_removes_a_sample_one_nanosecond_past_max_age() {
     let max_age = Some(Duration::from_secs(10));
-    let mut history = History::seeded(shifted(1.0), Stamp::At(at(100_000_000_000)));
+    let mut history = History::seeded(shifted(1.0), Stamp::At(at(100_000_000_000)), None);
 
     assert!(history.store(shifted(2.0), Stamp::At(at(110_000_000_001)), max_age));
 
@@ -166,7 +166,7 @@ fn eviction_removes_a_sample_one_nanosecond_past_max_age() {
 #[test]
 fn zero_max_age_keeps_only_the_newest_sample() {
     let max_age = Some(Duration::ZERO);
-    let mut history = History::seeded(shifted(1.0), Stamp::At(at(1_000)));
+    let mut history = History::seeded(shifted(1.0), Stamp::At(at(1_000)), None);
 
     assert!(history.store(shifted(2.0), Stamp::At(at(2_000)), max_age));
     assert_eq!(stored_nanos(&history), [2_000]);
@@ -180,7 +180,7 @@ fn zero_max_age_keeps_only_the_newest_sample() {
 #[test]
 fn eviction_measures_against_the_newest_stored_instant_and_not_the_last_insert() {
     let max_age = Some(Duration::from_secs(1));
-    let mut history = History::seeded(shifted(5.0), Stamp::At(at(5_000_000_000)));
+    let mut history = History::seeded(shifted(5.0), Stamp::At(at(5_000_000_000)), None);
 
     // A late sample outside the window is stored and evicted by the same
     // call. `Registry::insert` refuses it before it gets here.
@@ -193,7 +193,7 @@ fn eviction_measures_against_the_newest_stored_instant_and_not_the_last_insert()
 #[test]
 fn late_sample_inside_the_window_is_kept() {
     let max_age = Some(Duration::from_secs(1));
-    let mut history = History::seeded(shifted(5.0), Stamp::At(at(5_000_000_000)));
+    let mut history = History::seeded(shifted(5.0), Stamp::At(at(5_000_000_000)), None);
 
     assert!(history.store(shifted(4.0), Stamp::At(at(4_000_000_000)), max_age));
 
@@ -202,7 +202,7 @@ fn late_sample_inside_the_window_is_kept() {
 
 #[test]
 fn store_without_max_age_never_evicts() {
-    let mut history = History::seeded(shifted(0.0), Stamp::At(at(0)));
+    let mut history = History::seeded(shifted(0.0), Stamp::At(at(0)), None);
 
     assert!(history.store(shifted(1.0), Stamp::At(Timestamp::MAX), None));
     assert!(history.store(shifted(2.0), Stamp::At(at(i64::MIN)), None));
@@ -213,7 +213,7 @@ fn store_without_max_age_never_evicts() {
 #[test]
 fn window_that_reaches_below_the_earliest_instant_evicts_nothing() {
     let max_age = Some(Duration::from_nanos(10));
-    let mut history = History::seeded(shifted(0.0), Stamp::At(at(i64::MIN)));
+    let mut history = History::seeded(shifted(0.0), Stamp::At(at(i64::MIN)), None);
 
     assert!(history.store(shifted(1.0), Stamp::At(at(i64::MIN + 5)), max_age));
     assert_eq!(stored_nanos(&history), [i64::MIN, i64::MIN + 5]);
@@ -233,7 +233,10 @@ fn window_that_reaches_below_the_earliest_instant_evicts_nothing() {
 
 #[test]
 fn range_is_none_for_static_and_for_drained_histories() {
-    assert_eq!(History::seeded(shifted(1.0), Stamp::Static).range(), None);
+    assert_eq!(
+        History::seeded(shifted(1.0), Stamp::Static, None).range(),
+        None
+    );
 
     let mut history = dynamic(&[(1_000, 1.0)]);
     assert_eq!(history.range(), Some((at(1_000), at(1_000))));
@@ -272,7 +275,7 @@ fn remove_through_the_latest_instant_clears_everything() {
 
 #[test]
 fn remove_through_leaves_a_static_pose_untouched() {
-    let mut history = History::seeded(shifted(1.0), Stamp::Static);
+    let mut history = History::seeded(shifted(1.0), Stamp::Static, None);
 
     history.remove_through(Timestamp::MAX);
 
@@ -297,7 +300,7 @@ fn drained_history_keeps_its_kind() {
 #[test]
 fn drained_history_has_no_newest_instant_to_evict_against() {
     let max_age = Some(Duration::from_secs(1));
-    let mut history = History::seeded(shifted(1.0), Stamp::At(at(100_000_000_000)));
+    let mut history = History::seeded(shifted(1.0), Stamp::At(at(100_000_000_000)), None);
     history.remove_through(at(100_000_000_000));
 
     // Far older than the drained sample: the stream restarts here.
@@ -309,7 +312,7 @@ fn drained_history_has_no_newest_instant_to_evict_against() {
 
 #[test]
 fn gap_is_none_for_a_static_history_at_every_instant() {
-    let history = History::seeded(shifted(1.0), Stamp::Static);
+    let history = History::seeded(shifted(1.0), Stamp::Static, None);
 
     for instant in [at(i64::MIN), at(0), Timestamp::MAX] {
         assert_eq!(history.gap(instant), None);
@@ -348,7 +351,7 @@ fn gap_is_none_inside_the_range_ends_included() {
 #[test]
 fn sample_of_a_static_history_ignores_the_instant() {
     let pose = Isometry::new(Vector3::new(1.0, 2.0, 3.0), tilted()).unwrap();
-    let history = History::seeded(pose, Stamp::Static);
+    let history = History::seeded(pose, Stamp::Static, None);
 
     for instant in [at(i64::MIN), at(0), at(1_000_000_000), Timestamp::MAX] {
         let sampled = history.sample(instant).unwrap();
@@ -361,7 +364,7 @@ fn sample_at_a_stored_instant_is_the_stored_isometry_bit_for_bit() {
     let stored = Isometry::new(Vector3::new(1.1, -2.2, 3.3), tilted()).unwrap();
     let before = Isometry::new(Vector3::new(0.7, 0.1, -0.4), yaw(0.3)).unwrap();
     let after = Isometry::new(Vector3::new(-5.0, 0.2, 0.9), yaw(-1.1)).unwrap();
-    let mut history = History::seeded(before, Stamp::At(at(1_000)));
+    let mut history = History::seeded(before, Stamp::At(at(1_000)), None);
     assert!(history.store(stored, Stamp::At(at(2_000)), None));
     assert!(history.store(after, Stamp::At(at(3_000)), None));
 
@@ -384,7 +387,7 @@ fn sample_between_two_samples_is_their_midpoint_at_half_time() {
     let quarter_turn = yaw(core::f64::consts::FRAC_PI_2);
     let start = Isometry::new(Vector3::new(1.0, 0.0, 0.0), Rotation::IDENTITY).unwrap();
     let end = Isometry::new(Vector3::new(0.0, 1.0, 0.0), quarter_turn).unwrap();
-    let mut history = History::seeded(start, Stamp::At(at(1_000_000_000)));
+    let mut history = History::seeded(start, Stamp::At(at(1_000_000_000)), None);
     assert!(history.store(end, Stamp::At(at(2_000_000_000)), None));
 
     let sampled = history.sample(at(1_500_000_000)).unwrap();
@@ -412,7 +415,7 @@ fn sample_ratio_is_computed_from_integer_nanoseconds() {
     let from = 1_700_000_000_000_000_001;
     let start = Isometry::new(Vector3::new(1.0, 10.0, -3.0), Rotation::IDENTITY).unwrap();
     let end = Isometry::new(Vector3::new(2.0, 40.0, 7.0), yaw(1.0)).unwrap();
-    let mut history = History::seeded(start, Stamp::At(at(from)));
+    let mut history = History::seeded(start, Stamp::At(at(from)), None);
     assert!(history.store(end, Stamp::At(at(from + 3)), None));
 
     assert_eq!(
@@ -427,7 +430,7 @@ fn sample_ratio_is_computed_from_integer_nanoseconds() {
 
 #[test]
 fn sample_ratio_spans_the_whole_time_axis_without_overflow() {
-    let mut history = History::seeded(shifted(0.0), Stamp::At(at(i64::MIN)));
+    let mut history = History::seeded(shifted(0.0), Stamp::At(at(i64::MIN)), None);
     assert!(history.store(shifted(2.0), Stamp::At(Timestamp::MAX), None));
 
     // The span is 2^64 - 1 ns, more than an `i64` difference holds.
@@ -494,6 +497,89 @@ fn sample_and_gap_agree_on_coverage() {
     }
 }
 
+fn exceeded(
+    before: i64,
+    after: i64,
+    max_gap: u64,
+) -> Gap {
+    Gap::Exceeded {
+        before: at(before),
+        after: at(after),
+        max_gap: Duration::from_nanos(max_gap),
+    }
+}
+
+#[test]
+fn a_history_without_a_gap_limit_serves_its_whole_range() {
+    let mut history = dynamic(&[(i64::MIN, 1.0)]);
+    assert!(history.store(shifted(1.0), Stamp::At(Timestamp::MAX), None));
+
+    assert_eq!(history.max_gap(), None);
+    assert_eq!(history.gap(at(0)), None);
+    assert!(history.sample(at(0)).is_ok());
+}
+
+#[test]
+fn a_gap_longer_than_the_limit_is_served_only_at_its_ends() {
+    let mut history = dynamic(&[(10, 1.0), (20, 2.0), (31, 3.0)]);
+    history.set_max_gap(Some(Duration::from_nanos(10)));
+
+    // Exactly the limit is interpolated, one nanosecond more is not.
+    assert_abs_diff_eq!(
+        history.sample(at(15)).unwrap().translation().x,
+        1.5,
+        epsilon = 1e-12
+    );
+    for nanos in 21..=30 {
+        let refused = exceeded(20, 31, 10);
+        assert_eq!(history.gap(at(nanos)), Some(refused));
+        assert_eq!(history.sample(at(nanos)), Err(SampleError::Gap(refused)));
+    }
+    assert_eq!(history.sample(at(20)), Ok(shifted(2.0)));
+    assert_eq!(history.sample(at(31)), Ok(shifted(3.0)));
+    // Outside the range the limit has no say.
+    assert_eq!(history.gap(at(32)), Some(outside(10, 31)));
+}
+
+#[test]
+fn a_zero_limit_serves_stored_instants_only() {
+    let mut history = dynamic(&[(10, 1.0), (12, 2.0)]);
+    history.set_max_gap(Some(Duration::ZERO));
+
+    assert_eq!(history.sample(at(10)), Ok(shifted(1.0)));
+    assert_eq!(
+        history.sample(at(11)),
+        Err(SampleError::Gap(exceeded(10, 12, 0)))
+    );
+    assert_eq!(history.sample(at(12)), Ok(shifted(2.0)));
+}
+
+#[test]
+fn a_gap_over_the_whole_signed_range_is_measured_exactly() {
+    let mut history = dynamic(&[(i64::MIN, 1.0), (i64::MAX, 1.0)]);
+
+    history.set_max_gap(Some(Duration::from_nanos(u64::MAX)));
+    assert_eq!(history.gap(at(0)), None);
+
+    history.set_max_gap(Some(Duration::from_nanos(u64::MAX - 1)));
+    assert_eq!(
+        history.gap(at(0)),
+        Some(exceeded(i64::MIN, i64::MAX, u64::MAX - 1))
+    );
+}
+
+#[test]
+fn a_static_history_takes_no_gap_limit() {
+    let limit = Some(Duration::ZERO);
+    let mut history = History::seeded(shifted(1.0), Stamp::Static, limit);
+    assert_eq!(history.max_gap(), None);
+
+    history.set_max_gap(limit);
+
+    assert_eq!(history.max_gap(), None);
+    assert_eq!(history.sample(at(5)), Ok(shifted(1.0)));
+}
+
 #[test]
 fn sample_after_removal_serves_only_what_is_left() {
     let mut history = dynamic(&[(1_000_000_000, 1.0), (3_000_000_000, 3.0)]);
@@ -511,7 +597,7 @@ fn sample_after_removal_serves_only_what_is_left() {
 fn sample_between_translations_at_the_largest_finite_value_stays_finite() {
     // A blend of two finite translations is a convex combination: its
     // factors never sum past one by enough to round the result to infinity.
-    let mut history = History::seeded(shifted(f64::MAX), Stamp::At(at(0)));
+    let mut history = History::seeded(shifted(f64::MAX), Stamp::At(at(0)), None);
     assert!(history.store(shifted(f64::MAX), Stamp::At(at(3_000)), None));
 
     for nanos in [1, 1_000, 1_500, 2_000, 2_999] {
@@ -519,7 +605,7 @@ fn sample_between_translations_at_the_largest_finite_value_stays_finite() {
         assert!(sampled.translation().x.is_finite(), "at {nanos}");
     }
 
-    let mut opposed = History::seeded(shifted(f64::MAX), Stamp::At(at(0)));
+    let mut opposed = History::seeded(shifted(f64::MAX), Stamp::At(at(0)), None);
     assert!(opposed.store(shifted(-f64::MAX), Stamp::At(at(2)), None));
     assert_eq!(opposed.sample(at(1)), Ok(shifted(0.0)));
 }

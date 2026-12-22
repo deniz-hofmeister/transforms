@@ -101,8 +101,13 @@ one. See [Transform](https://docs.rs/transforms/3.0.0/transforms/struct.Transfor
   inserted stamp, never wall-clock time. An insert older than the window
   fails with `InsertError::Expired` and stores nothing. The window limits
   history duration, not sample or frame count. `Registry::unbounded`
-  retains data until manual removal. Interpolation spans any retained gap;
-  no extrapolation is performed.
+  retains data until manual removal.
+- Interpolation spans any retained gap unless a limit is set, so a stream
+  that dropped out still answers inside the dropout. There is no built-in
+  limit. `Registry::with_max_age(age).with_max_gap(gap)` limits every
+  dynamic frame, and `.with_max_gap_for("odom", gap)` sets another limit for
+  one child frame. A lookup inside a longer gap fails with
+  `LookupError::GapExceeded`. No extrapolation is performed.
 - `latest_common_time` returns the newest commonly covered instant, or
   `Stamp::Static` for a chain with no dynamic edge. Use that instant for a
   subsequent lookup. For shared registries, keep both calls under one read

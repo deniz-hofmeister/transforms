@@ -4,15 +4,38 @@ use crate::{
     geometry::{CrossTimeTransform, Isometry, NumericError, Transform},
     time::{Stamp, Timestamp},
 };
+use alloc::boxed::Box;
 use core::time::Duration;
 pub use error::{BatchError, InsertError, LookupError};
-use frames::{FrameId, Frames};
+use frames::{Edge, FrameId, Frames};
 use hashbrown::HashMap;
 use history::{Gap, History, SampleError};
 
 mod error;
 mod frames;
 mod history;
+
+/// How far apart two neighbouring samples may be for a lookup to interpolate
+/// between them, as the caller configured it. Configuration, not data: it is
+/// kept by name, for frames that are not known yet or no longer, and copied
+/// onto an edge when the edge is made.
+#[derive(Debug, Default)]
+struct MaxGaps {
+    /// The limit of every frame without one of its own; `None` for no limit.
+    default: Option<Duration>,
+    /// The limits of single frames, by child frame.
+    by_child: HashMap<Box<str>, Duration>,
+}
+
+impl MaxGaps {
+    /// The limit that applies to `child`.
+    fn of(
+        &self,
+        child: &str,
+    ) -> Option<Duration> {
+        self.by_child.get(child).copied().or(self.default)
+    }
+}
 
 /// What the insert checks compare a transform against: the parent and kind
 /// its child frame is pinned to, and the newest instant the frame holds.
@@ -117,6 +140,7 @@ impl From<Failure> for LookupError {
 pub struct Registry {
     frames: Frames,
     max_age: Option<Duration>,
+    max_gaps: MaxGaps,
 }
 
 impl Registry {
@@ -142,12 +166,14 @@ impl Registry {
     ///
     /// This bounds the duration of retained history, not the number of
     /// samples or frames, and it is not a limit on the gap a lookup
-    /// interpolates across.
+    /// interpolates across: that is unlimited unless
+    /// [`Registry::with_max_gap`] sets a limit.
     #[must_use]
     pub fn with_max_age(max_age: Duration) -> Self {
         Self {
             frames: Frames::default(),
             max_age: Some(max_age),
+            max_gaps: MaxGaps::default(),
         }
     }
 
@@ -157,13 +183,114 @@ impl Registry {
     /// [`Registry::remove_frame`] or [`Registry::reparent`] removes them:
     /// memory use is unbounded, no insert is ever rejected as expired, and
     /// a stream whose clock steps back is stored beside its older run, with
-    /// lookups interpolating between the two.
+    /// lookups interpolating between the two. The gap a lookup interpolates
+    /// across is unlimited too, unless [`Registry::with_max_gap`] sets a
+    /// limit.
     #[must_use]
     pub fn unbounded() -> Self {
         Self {
             frames: Frames::default(),
             max_age: None,
+            max_gaps: MaxGaps::default(),
         }
+    }
+
+    /// Limits how far apart two neighbouring samples of a frame may be for a
+    /// lookup to interpolate between them.
+    ///
+    /// Without a limit a lookup interpolates across any gap, so a stream
+    /// that stopped for ten seconds answers for all ten of them. There is
+    /// no built-in limit, since a tolerable gap depends on a frame's sample
+    /// rate and motion. This one applies to every dynamic frame, those that
+    /// appear later included; [`Registry::with_max_gap_for`] sets another
+    /// for a single frame.
+    ///
+    /// A lookup strictly between two samples more than `max_gap` apart
+    /// fails with [`LookupError::GapExceeded`]; a gap of exactly `max_gap`
+    /// is interpolated. A lookup at a stored instant is always served, so
+    /// `Duration::ZERO` serves stored instants only. No insert is rejected,
+    /// and a static frame has no gaps.
+    ///
+    /// The limit is meant to be set before the first insert. Set later, it
+    /// applies to the samples already stored as well. A second call
+    /// replaces the first.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::time::Duration;
+    /// use transforms::{LookupError, Registry, Rotation, Stamp, Timestamp, Transform, Vector3};
+    ///
+    /// // Two samples of a frame may be 10 ns apart, those of `odom` 50 ns.
+    /// let mut registry = Registry::unbounded()
+    ///     .with_max_gap(Duration::from_nanos(10))
+    ///     .with_max_gap_for("odom", Duration::from_nanos(50));
+    ///
+    /// for (parent, child, nanos) in [
+    ///     ("map", "odom", 10),
+    ///     ("map", "odom", 60),
+    ///     ("odom", "base", 10),
+    ///     ("odom", "base", 20),
+    ///     // `base` was silent for 40 ns.
+    ///     ("odom", "base", 60),
+    /// ] {
+    ///     registry
+    ///         .insert(
+    ///             &Transform::new(
+    ///                 parent,
+    ///                 child,
+    ///                 Vector3::new(0.0, 0.0, 0.0),
+    ///                 Rotation::IDENTITY,
+    ///                 Stamp::At(Timestamp::from_nanos(nanos)),
+    ///             )
+    ///             .unwrap(),
+    ///         )
+    ///         .unwrap();
+    /// }
+    ///
+    /// let lookup = |nanos| registry.lookup("map", "base", Timestamp::from_nanos(nanos));
+    /// assert!(lookup(15).is_ok());
+    /// assert!(matches!(
+    ///     lookup(40),
+    ///     Err(LookupError::GapExceeded { frame, .. }) if frame == "base"
+    /// ));
+    /// assert!(lookup(60).is_ok());
+    /// ```
+    #[must_use]
+    pub fn with_max_gap(
+        mut self,
+        max_gap: Duration,
+    ) -> Self {
+        self.max_gaps.default = Some(max_gap);
+        self.apply_max_gaps();
+        self
+    }
+
+    /// Limits the gap a lookup interpolates across for one child frame, in
+    /// place of the limit [`Registry::with_max_gap`] sets for every frame.
+    ///
+    /// The limit of a single frame wins whether it is shorter or longer and
+    /// in whichever order the two are set. `Duration::MAX` is longer than
+    /// any gap, so it exempts the frame. A second call for the same frame
+    /// replaces the first.
+    ///
+    /// `child` is the [`source`](Transform::source) of the frame's
+    /// transforms, and need not be known yet: naming it here does not make
+    /// it known, and a misspelled name is not detected. The limit belongs
+    /// to the name, so it holds through [`Registry::reparent`] and
+    /// [`Registry::remove_frame`], and has no effect while the frame is
+    /// static.
+    ///
+    /// See [`Registry::with_max_gap`] for what a limit does and an example.
+    #[must_use]
+    pub fn with_max_gap_for(
+        mut self,
+        child: &str,
+        max_gap: Duration,
+    ) -> Self {
+        self.max_gaps.by_child.insert(child.into(), max_gap);
+        self.apply_max_gaps();
+        self
     }
 
     /// Stores a transform as the edge from its
@@ -429,10 +556,11 @@ impl Registry {
 
         // The seed is not measured against the history it replaces: there
         // is no newest stamp left to expire it against.
+        let max_gap = self.max_gaps.of(frame);
         self.frames.reattach(
             child,
             parent,
-            History::seeded(seed.isometry(), seed.stamp()),
+            History::seeded(seed.isometry(), seed.stamp(), max_gap),
         );
         Ok(())
     }
@@ -543,7 +671,7 @@ impl Registry {
         &mut self,
         cutoff: Timestamp,
     ) {
-        for history in self.frames.histories_mut() {
+        for (_, history) in self.frames.histories_mut() {
             history.remove_through(cutoff);
         }
     }
@@ -556,7 +684,8 @@ impl Registry {
     ///
     /// Dynamic edges are interpolated between the two samples that bracket
     /// `at`, linearly in translation and by slerp in rotation, across
-    /// whatever gap lies between them. There is no extrapolation: use
+    /// whatever gap lies between them unless [`Registry::with_max_gap`]
+    /// limits it. There is no extrapolation: use
     /// [`Registry::latest_common_time`] to find the newest instant the
     /// chain serves. A lookup from a frame to one of its ancestors at a
     /// stored instant returns the stored numbers bit for bit when it
@@ -570,9 +699,10 @@ impl Registry {
     ///   `source` is not known. An empty registry knows no name, so it
     ///   answers every lookup with this, equal names included.
     /// - [`LookupError::Disconnected`] if no chain connects the frames.
-    /// - [`LookupError::NoData`] or [`LookupError::OutOfRange`] for an edge
-    ///   on the connecting chain that cannot serve `at`: the lowest such
-    ///   edge on the target's side, else on the source's.
+    /// - [`LookupError::NoData`], [`LookupError::OutOfRange`] or
+    ///   [`LookupError::GapExceeded`] for an edge on the connecting chain
+    ///   that cannot serve `at`: the lowest such edge on the target's side,
+    ///   else on the source's.
     /// - [`LookupError::NonFinite`] or [`LookupError::NonUnitRotation`] if
     ///   the chain is covered and combining it failed numerically.
     ///
@@ -655,8 +785,9 @@ impl Registry {
     ///   `target`, `source` and `fixed`.
     /// - [`LookupError::Disconnected`] naming the endpoint that no chain
     ///   connects to `fixed`.
-    /// - [`LookupError::NoData`] or [`LookupError::OutOfRange`] for an edge
-    ///   on a leg's chain that cannot serve that leg's instant.
+    /// - [`LookupError::NoData`], [`LookupError::OutOfRange`] or
+    ///   [`LookupError::GapExceeded`] for an edge on a leg's chain that
+    ///   cannot serve that leg's instant.
     /// - [`LookupError::NonFinite`] or [`LookupError::NonUnitRotation`] if
     ///   both legs are covered and combining them failed numerically.
     ///
@@ -753,6 +884,11 @@ impl Registry {
     /// lookup at the returned instant is covered, and can still fail
     /// numerically.
     ///
+    /// Where that instant falls in a gap longer than an edge's limit
+    /// ([`Registry::with_max_gap`]), the answer is the newest earlier one
+    /// that every edge serves. Finding it steps back one stored sample at a
+    /// time, so its cost grows with the samples passed over.
+    ///
     /// `Stamp::Static` means the chain has no dynamic edge, which includes
     /// a known frame relative to itself. Every instant is served then, and
     /// any [`Timestamp`], for example `Timestamp::from_nanos(0)`, is a
@@ -770,7 +906,8 @@ impl Registry {
     /// - [`LookupError::Disconnected`] if no chain connects the frames.
     /// - [`LookupError::NoData`] for a dynamic edge on the chain that holds
     ///   no samples.
-    /// - [`LookupError::NoCommonTime`] if the edges' coverage is disjoint.
+    /// - [`LookupError::NoCommonTime`] if no instant is served by every
+    ///   edge.
     ///
     /// # Examples
     ///
@@ -837,49 +974,84 @@ impl Registry {
             return Err(disconnected(target, source));
         };
 
-        // The newest instant every edge serves is the oldest of the dynamic
-        // edges' newest samples, provided every range reaches back to it,
-        // which the latest-starting range decides. Edges above the meeting
-        // point are not on the chain and must not constrain the answer.
+        // No instant past the oldest of the dynamic edges' newest samples
+        // is common, and none before the latest start of their ranges.
+        // Edges above the meeting point are not on the chain and must not
+        // constrain the answer.
+        let chain = || self.climb(target_id, top).chain(self.climb(source_id, top));
         let mut latest_possible: Option<Timestamp> = None;
         let mut latest_start: Option<(FrameId, Timestamp, Timestamp)> = None;
-        for end in [target_id, source_id] {
-            let mut id = end;
-            while id != top {
-                let Some(edge) = self.frames.edge(id) else {
-                    break;
-                };
-                if !edge.history.is_static() {
-                    let Some((earliest, latest)) = edge.history.range() else {
-                        return Err(LookupError::NoData {
-                            frame: self.frames.name(id).into(),
-                        });
-                    };
-                    if latest_possible.is_none_or(|current| latest < current) {
-                        latest_possible = Some(latest);
-                    }
-                    if latest_start.is_none_or(|(_, start, _)| earliest > start) {
-                        latest_start = Some((id, earliest, latest));
-                    }
-                }
-                id = edge.parent;
+        for (id, edge) in chain() {
+            if edge.history.is_static() {
+                continue;
+            }
+            let Some((earliest, latest)) = edge.history.range() else {
+                return Err(LookupError::NoData {
+                    frame: self.frames.name(id).into(),
+                });
+            };
+            if latest_possible.is_none_or(|current| latest < current) {
+                latest_possible = Some(latest);
+            }
+            if latest_start.is_none_or(|(_, start, _)| earliest > start) {
+                latest_start = Some((id, earliest, latest));
             }
         }
-
-        match (latest_possible, latest_start) {
-            (Some(latest_possible), Some((frame, earliest, latest)))
-                if earliest > latest_possible =>
-            {
-                Err(LookupError::NoCommonTime {
-                    frame: self.frames.name(frame).into(),
-                    earliest,
-                    latest,
-                    latest_possible,
-                })
-            }
-            (Some(latest_possible), _) => Ok(Stamp::At(latest_possible)),
+        let (Some(mut latest_possible), Some((frame, earliest, latest))) =
+            (latest_possible, latest_start)
+        else {
             // No dynamic edge: the chain puts no bound on time.
-            (None, _) => Ok(Stamp::Static),
+            return Ok(Stamp::Static);
+        };
+
+        // Without gap limits, an instant between those two bounds is served
+        // by every edge. An edge whose limit refuses it serves nothing
+        // between the sample before its gap and that instant, so the sample
+        // is the new upper bound, and every limited edge is asked again. Each round
+        // but the last moves to an older stored sample, so the rounds end.
+        while earliest <= latest_possible {
+            let refused = chain()
+                .filter(|(_, edge)| edge.history.max_gap().is_some())
+                .find_map(|(_, edge)| match edge.history.gap(latest_possible) {
+                    Some(Gap::Exceeded { before, .. }) => Some(before),
+                    _ => None,
+                });
+            let Some(before) = refused else {
+                return Ok(Stamp::At(latest_possible));
+            };
+            latest_possible = before;
+        }
+        Err(LookupError::NoCommonTime {
+            frame: self.frames.name(frame).into(),
+            earliest,
+            latest,
+            latest_possible,
+        })
+    }
+
+    /// The edges from `from` up to `top`, lowest first, each with the id of
+    /// its child frame.
+    fn climb(
+        &self,
+        from: FrameId,
+        top: FrameId,
+    ) -> impl Iterator<Item = (FrameId, &Edge)> {
+        let mut next = from;
+        core::iter::from_fn(move || {
+            if next == top {
+                return None;
+            }
+            let id = next;
+            let edge = self.frames.edge(id)?;
+            next = edge.parent;
+            Some((id, edge))
+        })
+    }
+
+    /// Copies the configured gap limits onto the edges already stored.
+    fn apply_max_gaps(&mut self) {
+        for (child, history) in self.frames.histories_mut() {
+            history.set_max_gap(self.max_gaps.of(child));
         }
     }
 
@@ -1039,8 +1211,11 @@ impl Registry {
                 }
             }
             None => {
-                self.frames
-                    .attach(frame, transform.target(), History::seeded(isometry, stamp));
+                self.frames.attach(
+                    frame,
+                    transform.target(),
+                    History::seeded(isometry, stamp, self.max_gaps.of(frame)),
+                );
             }
         }
         Ok(())
@@ -1195,6 +1370,17 @@ impl Registry {
                 requested: at,
                 earliest,
                 latest,
+            },
+            Gap::Exceeded {
+                before,
+                after,
+                max_gap,
+            } => LookupError::GapExceeded {
+                frame,
+                requested: at,
+                before,
+                after,
+                max_gap,
             },
         }
     }
