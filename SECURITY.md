@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Only the latest 2.x release is supported.
+Only the latest 3.x release is supported.
 
 ## Reporting a Vulnerability
 

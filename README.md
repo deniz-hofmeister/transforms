@@ -69,7 +69,7 @@ assert_eq!(p_target, Vector3::new(3.0, 0.0, 0.0));
 The crate does not apply a transform to a point. The last three lines are
 the whole recipe: rotate, then add the translation. Translating first,
 dropping the translation and applying the transform in the wrong direction
-all return an ordinary finite vector that no check can tell from the right
+all return an ordinary vector that no check can tell from the right
 one. See [Transform](https://docs.rs/transforms/3.0.0/transforms/struct.Transform.html#applying-a-transform-to-a-point).
 
 ## Conventions and usage
@@ -81,7 +81,7 @@ one. See [Transform](https://docs.rs/transforms/3.0.0/transforms/struct.Transfor
 - Coordinates and rotation components are `f64`. Use consistent distance
   units and frame axes; the crate does not assign them. `Rotation` is a unit
   quaternion in `(w, x, y, z)` order. `Rotation::from_wxyz` accepts a norm
-  within `1e-6` of 1 and scales the components to unit length. See
+  within `1e-6` of 1 and scales the components to unit length where needed. See
   [Rotation](https://docs.rs/transforms/3.0.0/transforms/struct.Rotation.html).
 - `Timestamp` is a signed 64-bit nanosecond count from an epoch the caller
   chooses. Zero and negative instants are ordinary. The crate reads no
@@ -95,8 +95,9 @@ one. See [Transform](https://docs.rs/transforms/3.0.0/transforms/struct.Transfor
   leaves the registry unchanged, and the error carries its index. Insert
   one at a time to keep the valid members of a batch.
 - `Registry::reparent` moves a child under a new parent atomically,
-  dropping that child's stored history; descendants keep theirs. Use
-  `remove_frame` and re-insertion to change a kind or keep history.
+  dropping that child's stored history; descendants keep theirs. To change
+  a kind, or to re-insert samples you kept yourself, use `remove_frame`,
+  which also drops the stored history, and insert again.
 - `Registry::with_max_age` keeps a window behind each child's newest
   inserted stamp, never wall-clock time. An insert older than the window
   fails with `InsertError::Expired` and stores nothing. The window limits
@@ -152,7 +153,7 @@ implementation, not a binding to tf2, and does not aim for API parity.
 | API | C++ and Python APIs | Rust types and `Result` |
 | Lookup | `lookupTransform(target, source, time)` | `lookup(target, source, at)` |
 | Latest data | A zero lookup time requests the latest transform | Zero is an ordinary instant; use `latest_common_time` |
-| Retention | 10-second default; dynamic cache pruned on insert | `unbounded` retains indefinitely; `with_max_age` prunes on insert and rejects samples older than its window |
+| Retention | 10-second default; dynamic cache pruned on insert, samples older than its window ignored | `unbounded` retains indefinitely; `with_max_age` prunes on insert and rejects samples older than its window |
 | Communication | `tf2_ros` broadcasts and listens through ROS2 | No ROS2, DDS, or other transport dependency |
 | Waiting | ROS2 buffer supports waiting for transforms | Synchronous queries; caller supplies waiting |
 | Embedded use | ROS2 integration uses a hosted runtime | `no_std + alloc`, with `f64` geometry |
@@ -161,16 +162,17 @@ implementation, not a binding to tf2, and does not aim for API parity.
 The [tf2 cache implementation](https://github.com/ros2/geometry2/blob/rolling/tf2/src/cache.cpp)
 details zero-time lookup and pruning. For ROS integration in Rust, see
 [roslibrust_transforms](https://docs.rs/roslibrust_transforms) and
-[transforms_io](https://docs.rs/transforms_io); check their supported versions
-and middleware separately.
+[transforms_io](https://docs.rs/transforms_io). Both required `transforms`
+2.x when 3.0.0 was released; check their supported versions and middleware.
 
 ## Performance and embedded use
 
 Time lookup is O(log n) in samples per frame; multi-hop lookup also depends
 on chain depth. Only the edges between the two frames and their common
-ancestor are sampled. A lookup that fails on coverage or arithmetic walks that chain a second
-time to diagnose the cause. A successful lookup allocates the two frame names of its
-result; an error allocates the names it reports. The heap must hold the
+ancestor are sampled. A lookup that fails on coverage or arithmetic can walk
+that chain a second time to diagnose the cause. A successful lookup
+allocates the two frame names of its result; an error allocates the names
+it reports. The heap must hold the
 retained samples, the frame names, and those results.
 
 CI builds for Cortex-M4F/M7, Cortex-M0+, Cortex-M33, and RISC-V targets.
@@ -182,8 +184,8 @@ CI also runs the test suite on a 32-bit ARM Linux target under QEMU, where
 `f64` is software floating point too; that exercises 32-bit `usize` and
 soft-float arithmetic, not a board.
 Measure the intended allocator, board, and workload before setting a budget.
-`libm` supplies the square root and the trigonometry on every target; tests pin selected interpolation results
-on the test host, without guaranteeing cross-device replay.
+`libm` supplies the square root and the trigonometry on every target; tests
+pin selected interpolation results on the test host, without guaranteeing cross-device replay.
 
 Run `cargo bench` for benchmarks.
 
@@ -195,11 +197,13 @@ Run `cargo bench` for benchmarks.
 - The crate root is flat, and the names are shorter: `insert`, `insert_all`,
   `lookup`, `lookup_across`, `reparent`, `remove_samples_through`.
 - `Rotation` replaces `Quaternion` and is always a unit quaternion.
-  `Transform` is always finite, and `compose` and `inverse` replace `*`.
+  `Transform` is always finite, and `compose` replaces `*`.
 - `Timestamp` is one concrete type of signed nanoseconds. `TimePoint`, the
   `SystemTime` support, the `std` feature and `Timestamp::now` are gone.
 - Errors are split by operation: `TransformError`, `InsertError`,
   `BatchError` and `LookupError`.
+- `Registry::with_max_gap` and `with_max_gap_for` are new: opt-in limits on
+  the gap a lookup interpolates across.
 - `Point`, `Transformable` and `Localized` are removed; a transform is
   applied to a point with the recipe above.
 - Several behaviours change without a compile error: a sample older than
